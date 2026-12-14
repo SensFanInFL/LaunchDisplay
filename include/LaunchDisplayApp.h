@@ -26,6 +26,8 @@ struct LaunchPreviewState
   bool liveDataReady;
   bool liveDataError;
   bool rateLimited;
+  bool transientIssue;
+  String lastSuccessfulUpdate;
   String feedStatus;
 };
 

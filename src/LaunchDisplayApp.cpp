@@ -165,8 +165,9 @@ void RenderLaunchPreviewScreen(LGFX &tft, const LaunchPreviewState &state)
 
   DrawCenteredText(tft, state.statusText, 426, statusColor, &fonts::FreeSans18pt7b);
 
-  const uint16_t feedColor = state.rateLimited ? TFT_ORANGE : (state.liveDataReady ? TFT_GREEN : TFT_ORANGE);
-  DrawCenteredText(tft, state.feedStatus, 462, feedColor, &fonts::FreeSans9pt7b);
+  const uint16_t feedColor = (state.rateLimited || state.transientIssue) ? TFT_ORANGE : (state.liveDataReady ? TFT_GREEN : TFT_ORANGE);
+  const String lastUpdate = state.lastSuccessfulUpdate.length() ? String("Last successful update ") + state.lastSuccessfulUpdate : state.feedStatus;
+  DrawCenteredText(tft, lastUpdate, 462, feedColor, &fonts::FreeSans9pt7b);
 }
 
 void UpdateLaunchPreviewCountdown(LGFX &tft, const String &countdown)

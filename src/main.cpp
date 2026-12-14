@@ -13,6 +13,8 @@
 #include "WiFiManagerHelpers.h"
 
 static void LoadSleepSchedule(const LaunchSettings &settings);
+static unsigned long ParsePositiveUnsignedLong(const String &value, unsigned long fallback);
+static unsigned long PostLaunchRolloverMinutes(const LaunchSettings &settings);
 
 enum class LaunchScreenMode
 {
@@ -43,6 +45,11 @@ bool displaySleeping = false;
 int sleepStartMinutes = 22 * 60;
 int sleepEndMinutes = 7 * 60;
 bool sleepScheduleEnabled = false;
+unsigned long lastWifiReconnectAttemptMs = 0;
+unsigned long wifiReconnectAttemptCount = 0;
+bool wifiWasConnected = false;
+
+constexpr unsigned long kWifiReconnectIntervalMs = 15000UL;
 
 struct SelectOption
 {
@@ -819,6 +826,8 @@ static LaunchPreviewState BuildPreviewState()
   preview.liveDataReady = false;
   preview.liveDataError = false;
   preview.rateLimited = false;
+  preview.transientIssue = false;
+  preview.lastSuccessfulUpdate = String();
   preview.feedStatus = "Waiting for live launch data";
   return preview;
 }
@@ -1039,9 +1048,30 @@ static unsigned long ParsePositiveUnsignedLong(const String &value, unsigned lon
   return parsed > 0 ? parsed : fallback;
 }
 
+static unsigned long PostLaunchRolloverMinutes(const LaunchSettings &settings)
+{
+  if (settings.postLaunchPeriod == "15 minutes")
+  {
+    return 15UL;
+  }
+  if (settings.postLaunchPeriod == "30 minutes")
+  {
+    return 30UL;
+  }
+  if (settings.postLaunchPeriod == "2 hours")
+  {
+    return 120UL;
+  }
+  return 60UL;
+}
+
 static bool IsTransientLaunchFetchError(const String &errorMessage)
 {
-  return errorMessage.indexOf("HTTP -1") >= 0 || errorMessage.indexOf("SSL - The connection indicated an EOF") >= 0 || errorMessage.indexOf("start_ssl_client") >= 0;
+  return errorMessage.indexOf("HTTP -1") >= 0 ||
+         errorMessage.indexOf("SSL - The connection indicated an EOF") >= 0 ||
+         errorMessage.indexOf("start_ssl_client") >= 0 ||
+         errorMessage.indexOf("IncompleteInput") >= 0 ||
+         errorMessage.indexOf("EmptyInput") >= 0;
 }
 
 static unsigned long LaunchPollBudgetPerHour(const LaunchSettings &settings)
@@ -1176,7 +1206,26 @@ static void UpdateLiveCountdown()
     return;
   }
 
-  const String updatedCountdown = FormatCountdownForEpoch(launchPollState.preview.scheduledEpochUtc);
+  const time_t now = time(nullptr);
+  const long long elapsedSeconds = static_cast<long long>(now) - static_cast<long long>(launchPollState.preview.scheduledEpochUtc);
+  const unsigned long rolloverMinutes = PostLaunchRolloverMinutes(activeSettings);
+
+  String updatedCountdown;
+  if (elapsedSeconds > static_cast<long long>(rolloverMinutes) * 60LL)
+  {
+    updatedCountdown = "T+ expired";
+    if (launchPollState.preview.statusText != "WAITING")
+    {
+      launchPollState.preview.statusText = "WAITING";
+      launchPollState.preview.feedStatus = "Waiting for next launch data";
+      screenNeedsRedraw = true;
+    }
+  }
+  else
+  {
+    updatedCountdown = FormatCountdownForEpoch(launchPollState.preview.scheduledEpochUtc);
+  }
+
   if (updatedCountdown != launchPollState.preview.countdown)
   {
     launchPollState.preview.countdown = updatedCountdown;
@@ -1263,6 +1312,16 @@ static void TickLaunchPolling()
   }
 
   const unsigned long nowMs = millis();
+  if (launchPollState.hasPreview && launchPollState.preview.scheduledEpochUtc > 0)
+  {
+    const time_t nowEpoch = time(nullptr);
+    const unsigned long rolloverMinutes = PostLaunchRolloverMinutes(activeSettings);
+    if (nowEpoch > 1700000000 && static_cast<long long>(nowEpoch) - static_cast<long long>(launchPollState.preview.scheduledEpochUtc) > static_cast<long long>(rolloverMinutes) * 60LL)
+    {
+      launchPollState.nextPollAtMs = nowMs;
+    }
+  }
+
   if (nowMs < launchPollState.nextPollAtMs)
   {
     return;
@@ -1318,20 +1377,23 @@ static void TickLaunchPolling()
   if (isRateLimited && launchPollState.hasPreview)
   {
     launchPollState.preview.rateLimited = true;
+    launchPollState.preview.transientIssue = false;
     launchPollState.preview.liveDataError = false;
     launchPollState.preview.feedStatus = "Rate limited; retrying in 1 hour.";
   }
   else if (isTransientFetchError && launchPollState.hasPreview)
   {
     launchPollState.preview.rateLimited = false;
+    launchPollState.preview.transientIssue = true;
     launchPollState.preview.liveDataError = false;
-    launchPollState.preview.feedStatus = "Temporary network issue; retrying soon.";
+    launchPollState.preview.feedStatus = "Temporary network issue; keeping last successful data.";
   }
   else
   {
     launchPollState.preview = BuildPreviewState();
     launchPollState.preview.liveDataError = true;
     launchPollState.preview.rateLimited = false;
+    launchPollState.preview.transientIssue = false;
     launchPollState.preview.feedStatus = String("Live fetch failed: ") + errorMessage;
   }
   launchPollState.hasPreview = true;
@@ -1343,7 +1405,7 @@ static void TickLaunchPolling()
   }
   else if (isTransientFetchError)
   {
-    launchPollState.nextPollAtMs = nowMs + 2UL * 60UL * 1000UL;
+    launchPollState.nextPollAtMs = nowMs + DesiredLaunchPollIntervalMs(activeSettings, launchPollState.preview);
   }
   else
   {
@@ -1357,6 +1419,7 @@ static bool connectWiFi()
 {
   WiFi.mode(WIFI_STA);
   WiFi.persistent(true);
+  WiFi.setAutoReconnect(true);
 
   WiFiManagerHelpers::ConfigureWiFiManager(wifiManager, renderPortalAssistScreen);
 
@@ -1370,7 +1433,42 @@ static bool connectWiFi()
   Serial.println("[WIFI] Connected.");
   Serial.print("[WIFI] IP: ");
   Serial.println(WiFi.localIP());
+  wifiWasConnected = true;
   return true;
+}
+
+static void MaintainWiFiConnection()
+{
+  const bool connected = WiFi.isConnected();
+  if (connected)
+  {
+    if (!wifiWasConnected)
+    {
+      Serial.print(F("[WIFI] reconnected; IP: "));
+      Serial.println(WiFi.localIP());
+    }
+    wifiWasConnected = true;
+    wifiReconnectAttemptCount = 0;
+    return;
+  }
+
+  if (wifiWasConnected)
+  {
+    Serial.println(F("[WIFI] connection lost; attempting recovery."));
+    wifiWasConnected = false;
+  }
+
+  const unsigned long nowMs = millis();
+  if (nowMs - lastWifiReconnectAttemptMs < kWifiReconnectIntervalMs)
+  {
+    return;
+  }
+
+  lastWifiReconnectAttemptMs = nowMs;
+  ++wifiReconnectAttemptCount;
+  Serial.print(F("[WIFI] reconnect attempt "));
+  Serial.println(wifiReconnectAttemptCount);
+  WiFi.reconnect();
 }
 
 void setup()
@@ -1421,6 +1519,7 @@ void setup()
 void loop()
 {
   launchSetupServer.handleClient();
+  MaintainWiFiConnection();
   ResolvePendingLaunchScope();
   ApplySleepState();
   UpdateLiveCountdown();

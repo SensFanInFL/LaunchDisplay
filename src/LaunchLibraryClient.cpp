@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
+#include <WiFi.h>
 #include <WiFiClientSecure.h>
 
 #include <time.h>
@@ -810,9 +811,11 @@ bool LaunchLibraryClient::RefreshNextLaunch(const LaunchSettings &settings, Laun
   preview.status.wifiSsid = WiFi.SSID();
   preview.liveDataReady = true;
   preview.liveDataError = false;
+  preview.transientIssue = false;
   const time_t refreshedAt = time(nullptr);
   const String refreshedTime = FormatLocalTimeInZone(refreshedAt, settings.timeZone);
-  preview.feedStatus = refreshedTime.length() ? String("Last updated ") + refreshedTime : String("Last updated");
+  preview.lastSuccessfulUpdate = refreshedTime;
+  preview.feedStatus = refreshedTime.length() ? String("Last successful update ") + refreshedTime : String("Last successful update");
 
   errorMessage = String();
   Serial.println(F("[LL2] refresh ok"));

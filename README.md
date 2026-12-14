@@ -190,6 +190,8 @@ The goal is to:
 
 If the API returns a rate-limit or transient network error, the device backs off and tries again later.
 
+Brief Wi-Fi interruptions are handled independently from API polling. The ESP32-C3 retries the saved network connection without forcing an extra API request, then resumes the existing polling schedule after reconnecting. If a response is incomplete or temporarily unavailable, LaunchDisplay keeps the last valid launch data on screen and shows the time of the last successful update.
+
 ## Launch Data
 
 LaunchDisplay uses Space Devs Launch Library data to determine the next launch.
