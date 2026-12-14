@@ -200,6 +200,8 @@ Brief Wi-Fi interruptions are handled independently from API polling. The ESP32-
 
 LaunchDisplay uses Space Devs Launch Library data to determine the next launch.
 
+Requests identify themselves as `LaunchDisplay` and include the public project URL so Space Devs can attribute API usage accurately.
+
 The display is built around the idea that the data on-screen should be authoritative:
 
 - scheduled launch time comes from the API

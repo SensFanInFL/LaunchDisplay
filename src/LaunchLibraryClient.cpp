@@ -11,6 +11,7 @@ namespace
 {
 constexpr unsigned long kClockSyncTimeoutMs = 10000;
 constexpr time_t kClockValidThreshold = 1700000000; // 2023-11-ish
+constexpr const char *kLaunchDisplayUserAgent = "LaunchDisplay/0.2.2 (+https://github.com/SensFanInFL/LaunchDisplay)";
 
 time_t TimegmPortable(struct tm utc)
 {
@@ -202,7 +203,7 @@ bool ResolveLocationViaNominatim(const String &query, float &latitude, float &lo
   http.setConnectTimeout(15000);
   http.setTimeout(20000);
   http.addHeader("Accept", "application/json");
-  http.addHeader("User-Agent", "LaunchDisplay/1.0");
+  http.addHeader("User-Agent", kLaunchDisplayUserAgent);
   const int statusCode = http.GET();
   Serial.print(F("[GEOCODE] HTTP status: "));
   Serial.println(statusCode);
@@ -584,6 +585,7 @@ bool LaunchLibraryClient::ResolveScopeLocation(const String &query, float &latit
   http.setConnectTimeout(15000);
   http.setTimeout(20000);
   http.addHeader("Accept", "application/json");
+  http.addHeader("User-Agent", kLaunchDisplayUserAgent);
   const int statusCode = http.GET();
   Serial.print(F("[LL2] location HTTP status: "));
   Serial.println(statusCode);
@@ -711,6 +713,7 @@ bool LaunchLibraryClient::RefreshNextLaunch(const LaunchSettings &settings, Laun
   http.setConnectTimeout(15000);
   http.setTimeout(20000);
   http.addHeader("Accept", "application/json");
+  http.addHeader("User-Agent", kLaunchDisplayUserAgent);
   if (settings.apiKey.length())
   {
     http.addHeader("X-API-Key", settings.apiKey);
